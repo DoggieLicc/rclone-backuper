@@ -21,7 +21,8 @@ EXCLUDES_PATH = CONF_DIR / 'excludes.list'
 DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / 'backup.log'
 
-DRY_RUN = os.getenv('DRY_RUN').lower().strip() or 'true'
+DRY_RUN = os.getenv('DRY_RUN') or 'true'
+DRY_RUN = DRY_RUN.lower().strip()
 
 if DRY_RUN == 'true':
     DRY_RUN = True
@@ -43,6 +44,9 @@ def read_lines_from_list(file: Path) -> list[str]:
 
 
 def main():
+    for dir_name in [TEMP_DIR, LOG_DIR, CONF_DIR]:
+        os.makedirs(dir_name, exist_ok=True)
+
     logger = logging.getLogger('rclone-backup')
     logger.setLevel(logging.DEBUG)
     formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
@@ -66,9 +70,6 @@ def main():
 
     if DRY_RUN:
         logger.warning('DRY_RUN set to True')
-
-    for dir_name in [TEMP_DIR, LOG_DIR, CONF_DIR]:
-        os.makedirs(dir_name, exist_ok=True)
 
     for directory in directories:
         archive_name = f"{directory.name}.tar.gz"
