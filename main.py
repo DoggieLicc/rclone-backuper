@@ -24,6 +24,25 @@ LOG_PATH = LOG_DIR / 'backup.log'
 DRY_RUN = os.getenv('DRY_RUN') or 'true'
 DRY_RUN = DRY_RUN.lower().strip()
 
+STREAM_LOG_LEVEL = os.getenv('STREAM_LOG_LEVEL') or 'INFO'
+STREAM_LOG_LEVEL = STREAM_LOG_LEVEL.upper().strip()
+STREAM_LOG_LEVEL = logging.getLevelName(STREAM_LOG_LEVEL)
+
+logger = logging.getLogger('rclone-backup')
+logger.setLevel(logging.DEBUG)
+formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+
+file_handler = logging.FileHandler(LOG_PATH)
+file_handler.setLevel(logging.INFO)
+file_handler.setFormatter(formatter)
+
+console_handler = logging.StreamHandler()
+console_handler.setLevel(STREAM_LOG_LEVEL)
+console_handler.setFormatter(formatter)
+
+logger.addHandler(file_handler)
+logger.addHandler(console_handler)
+
 if DRY_RUN == 'true':
     DRY_RUN = True
 elif DRY_RUN == 'false':
@@ -43,24 +62,50 @@ def read_lines_from_list(file: Path) -> list[str]:
     return lines
 
 
+def delete_file(file_path: Path) -> None:
+    try:
+        file_path.unlink()
+        logger.info('Deleted local archive: %s', file_path)
+    except OSError as e:
+        logger.error('Failed to delete %s: %s', file_path, e)
+
+
+def check_archive(archive_path: Path) -> bool:
+    if os.path.exists(archive_path) and os.path.isfile(archive_path):
+        return os.path.getsize(archive_path) > 0
+
+    return False
+
+
+def check_directory(directory_path: Path) -> bool:
+    return os.path.exists(directory_path) and os.path.isdir(directory_path)
+
+
+def log_subprocess_output(stdout: str, stderr: str) -> None:
+    for line in stdout.splitlines():
+        logger.debug('Subprocess: %s', line)
+
+    for line in stderr.splitlines():
+        logger.warning('Subprocess: %s', line)
+
+class ArchiveContextManager:
+    def __init__(self, file_path: Path):
+        self.file_path = file_path
+
+    def __enter__(self) -> Path:
+        return self.file_path
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is not None:
+            info = (exc_type, exc_value, traceback)
+            logger.error('Exception occurred: ', exc_info=info)
+
+        delete_file(self.file_path)
+
+
 def main():
     for dir_name in [TEMP_DIR, LOG_DIR, CONF_DIR]:
         os.makedirs(dir_name, exist_ok=True)
-
-    logger = logging.getLogger('rclone-backup')
-    logger.setLevel(logging.DEBUG)
-    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-
-    file_handler = logging.FileHandler(LOG_PATH)
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(formatter)
-
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
-    console_handler.setFormatter(formatter)
-    
-    logger.addHandler(file_handler)
-    logger.addHandler(console_handler)
 
     remotes = read_lines_from_list(REMOTES_PATH)
     raw_directories = read_lines_from_list(DIRECTORIES_PATH)
@@ -72,41 +117,50 @@ def main():
         logger.warning('DRY_RUN set to True')
 
     for directory in directories:
-        archive_name = f"{directory.name}.tar.gz"
-        archive_path = TEMP_DIR / archive_name
+        directory_parent_name = directory.parent.name or 'ROOT'
 
-        logger.info('Creating archive %s.tar.gz', directory.name)
-        try:
-            command = ['tar', '-czf', str(archive_path), '-X', str(EXCLUDES_PATH), str(directory)]
-            logger.info('Command ran: %s', ' '.join(command))
-            subprocess.run(
-                command,
-                check=True
-            )
-        except subprocess.CalledProcessError as e:
-            logger.error('Error creating archive for %s: %s', archive_name, e)
+        if not check_directory(directory):
+            logger.error('Invalid directory path: %s', directory)
             continue
 
-        for remote in remotes:
-            logger.info('Uploading %s to %s', archive_path, remote)
+        archive_path = TEMP_DIR / f'{directory_parent_name}-{directory.name}.tar.gz'
+
+        with ArchiveContextManager(archive_path) as a:
+            logger.info('Creating archive %s.tar.gz', directory.name)
             try:
-                command = ['rclone', 'sync', str(archive_path), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
-                command = [c for c in command if c]
+                command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), str(directory)]
                 logger.info('Command ran: %s', ' '.join(command))
-                subprocess.run(
+                process = subprocess.run(
                     command,
                     check=True,
-                    text=True
+                    text=True,
+                    capture_output=True
                 )
             except subprocess.CalledProcessError as e:
-                logger.error('Error uploading %s to rclone: %s', archive_name, e)
+                logger.warning('Error creating archive for %s: %s', a, e)
+            finally:
+                log_subprocess_output(process.stdout, process.stderr)
+
+            if not check_archive(a):
+                logger.error('Archive %s not present, skipping', a)
                 continue
 
-        try:
-            archive_path.unlink()
-            logger.info('Deleted local archive: %s', archive_path)
-        except OSError as e:
-            logger.error('Failed to delete %s: %s', archive_path, e)
+            for remote in remotes:
+                logger.info('Uploading %s to %s', a, remote)
+                try:
+                    command = ['rclone', 'copy', str(a), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
+                    command = [c for c in command if c]
+                    logger.info('Command ran: %s', ' '.join(command))
+                    process = subprocess.run(
+                        command,
+                        check=True,
+                        text=True,
+                        capture_output=True
+                    )
+                except subprocess.CalledProcessError as e:
+                    logger.error('Error uploading %s to rclone: %s', a, e)
+                finally:
+                    log_subprocess_output(process.stdout, process.stderr)
 
 
 if __name__ == '__main__':
