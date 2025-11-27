@@ -11,7 +11,6 @@ try:
 except OSError:
     pass
 
-logger = logging.getLogger('rclone-backup')
 
 TEMP_DIR = Path('temp/')
 CONF_DIR = Path('conf/')
@@ -29,21 +28,32 @@ def read_lines_from_list(file: Path) -> list[str]:
     with open(file, 'r', encoding='utf-8') as f:
         raw_lines: list[str] = f.readlines()
 
-    stripped_lines: list[str] = [l.strip() for l in raw_lines]
+    stripped_lines: list[str] = [l.strip() for l in raw_lines if l]
     lines: list[str] = [l for l in stripped_lines if not l.startswith('#')]
 
     return lines
 
 
 def main():
-    logging.basicConfig(filename=LOG_PATH, level=logging.INFO)
+    logger = logging.getLogger('rclone-backup')
+    logger.setLevel(logging.DEBUG)
+    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+
+    file_handler = logging.FileHandler(LOG_PATH)
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(formatter)
+
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_handler.setFormatter(formatter)
+
+    logger.addHandler(file_handler)
+    logger.addHandler(console_handler)
 
     remotes = read_lines_from_list(REMOTES_PATH)
     raw_directories = read_lines_from_list(DIRECTORIES_PATH)
     directories: list[Path] = [Path(d) for d in raw_directories]
-    excludes = read_lines_from_list(EXCLUDES_PATH)
 
-    exclude_str = ' '.join(f'--exclude="{e}"' for e in excludes)
     dry_run_str = '--dry-run' if DRY_RUN else ''
 
     if DRY_RUN:
@@ -56,11 +66,11 @@ def main():
         archive_name = f"{directory.name}.tar.gz"
         archive_path = TEMP_DIR / archive_name
 
-        logger.log('Creating archive %s.tar.gz', directory.name)
+        logger.info('Creating archive %s.tar.gz', directory.name)
         try:
-            logger.log('Command ran: tar -czf %s -C %s %s', archive_path, directory, exclude_str)
+            logger.info('Command ran: tar -czf %s -X %s %s', archive_path, EXCLUDES_PATH, directory)
             subprocess.run(
-                ["tar", "-czf", str(archive_path), "-C", str(directory), exclude_str],
+                ["tar", "-czf", str(archive_path), '-X', str(EXCLUDES_PATH), str(directory)],
                 check=True
             )
         except subprocess.CalledProcessError as e:
@@ -68,11 +78,11 @@ def main():
             continue
 
         for remote in remotes:
-            logger.log('Uploading %s to %s', archive_path, remote)
+            logger.info('Uploading %s to %s', archive_path, remote)
             try:
-                logger.log('Command ran: rclone sync --transfers %s %s %s %s', RCLONE_TRANSFERS, archive_path, remote, dry_run_str)
+                logger.info('Command ran: rclone sync --transfers %s %s %s %s', RCLONE_TRANSFERS, archive_path, remote, dry_run_str)
                 subprocess.run(
-                    ["rclone", "sync", "--transfers", RCLONE_TRANSFERS, str(archive_path), remote, dry_run_str],
+                    ["rclone", "sync", "--transfers", str(RCLONE_TRANSFERS), str(archive_path), remote, dry_run_str],
                     check=True
                 )
             except subprocess.CalledProcessError as e:
