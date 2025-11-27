@@ -21,8 +21,16 @@ EXCLUDES_PATH = CONF_DIR / 'excludes.list'
 DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / 'backup.log'
 
-DRY_RUN = os.getenv('DRY_RUN') or True
-RCLONE_TRANSFERS = 16
+DRY_RUN = os.getenv('DRY_RUN').lower().strip() or 'true'
+
+if DRY_RUN == 'true':
+    DRY_RUN = True
+elif DRY_RUN == 'false':
+    DRY_RUN = False
+else:
+    DRY_RUN = True
+
+RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 
 def read_lines_from_list(file: Path) -> list[str]:
     with open(file, 'r', encoding='utf-8') as f:
@@ -46,7 +54,7 @@ def main():
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(formatter)
-
+    
     logger.addHandler(file_handler)
     logger.addHandler(console_handler)
 
@@ -68,9 +76,10 @@ def main():
 
         logger.info('Creating archive %s.tar.gz', directory.name)
         try:
-            logger.info('Command ran: tar -czf %s -X %s %s', archive_path, EXCLUDES_PATH, directory)
+            command = ['tar', '-czf', str(archive_path), '-X', str(EXCLUDES_PATH), str(directory)]
+            logger.info('Command ran: %s', ' '.join(command))
             subprocess.run(
-                ["tar", "-czf", str(archive_path), '-X', str(EXCLUDES_PATH), str(directory)],
+                command,
                 check=True
             )
         except subprocess.CalledProcessError as e:
@@ -80,17 +89,20 @@ def main():
         for remote in remotes:
             logger.info('Uploading %s to %s', archive_path, remote)
             try:
-                logger.info('Command ran: rclone sync --transfers %s %s %s %s', RCLONE_TRANSFERS, archive_path, remote, dry_run_str)
+                command = ['rclone', 'sync', str(archive_path), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
+                command = [c for c in command if c]
+                logger.info('Command ran: %s', ' '.join(command))
                 subprocess.run(
-                    ["rclone", "sync", "--transfers", str(RCLONE_TRANSFERS), str(archive_path), remote, dry_run_str],
-                    check=True
+                    command,
+                    check=True,
+                    text=True
                 )
             except subprocess.CalledProcessError as e:
                 logger.error('Error uploading %s to rclone: %s', archive_name, e)
                 continue
 
         try:
-            archive_path.unlink()
+            #archive_path.unlink()
             logger.info('Deleted local archive: %s', archive_path)
         except OSError as e:
             logger.error('Failed to delete %s: %s', archive_path, e)
