@@ -28,6 +28,8 @@ STREAM_LOG_LEVEL = os.getenv('STREAM_LOG_LEVEL') or 'INFO'
 STREAM_LOG_LEVEL = STREAM_LOG_LEVEL.upper().strip()
 STREAM_LOG_LEVEL = logging.getLevelName(STREAM_LOG_LEVEL)
 
+PAUSE_CONTAINERS = os.getenv('PAUSE_CONTAINERS') or 'false'
+
 logger = logging.getLogger('rclone-backup')
 logger.setLevel(logging.DEBUG)
 formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
@@ -49,6 +51,13 @@ elif DRY_RUN == 'false':
     DRY_RUN = False
 else:
     DRY_RUN = True
+
+if PAUSE_CONTAINERS == 'true':
+    PAUSE_CONTAINERS = True
+elif PAUSE_CONTAINERS == 'false':
+    PAUSE_CONTAINERS = False
+else:
+    PAUSE_CONTAINERS = False
 
 RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 
@@ -88,6 +97,63 @@ def log_subprocess_output(stdout: str, stderr: str) -> None:
     for line in stderr.splitlines():
         logger.warning('Subprocess: %s', line)
 
+
+def run_subp(command: list[str]) -> subprocess.CompletedProcess | None:
+    try:
+        logger.info('Command ran: %s', ' '.join(command))
+        process = subprocess.run(
+            command,
+            check=True,
+            text=True,
+            capture_output=True
+        )
+    except subprocess.CalledProcessError as e:
+        log_subprocess_output(e.stdout, e.stderr)
+        logger.warning('Error running command %s: %s', ' '.join(command), e)
+        return None
+
+    log_subprocess_output(process.stdout, process.stderr)
+    return process
+
+
+def list_docker_containers(paused_only: bool = False) -> list[str]:
+    command = ['docker', 'ps', '-q', '--filter']
+    if paused_only:
+        command.append('status=paused')
+    else:
+        command.append('status=running')
+
+    process = run_subp(command)
+    return process.stdout.splitlines()
+
+
+def pause_docker_containers():
+    containers = list_docker_containers()
+    if not containers:
+        logger.info('No containers to pause')
+        return
+
+    command = ['docker', 'pause']
+    for container in containers:
+        command.append(container)
+
+    logger.info('Pausing %d Docker containers...', len(containers))
+    run_subp(command)
+
+
+def unpause_docker_containers():
+    containers = list_docker_containers(paused_only=True)
+    if not containers:
+        logger.info('No containers to unpause')
+        return
+    command = ['docker', 'unpause']
+    for container in containers:
+        command.append(container)
+
+    logger.info('Unpausing %d Docker containers...', len(containers))
+    run_subp(command)
+
+
 class ArchiveContextManager:
     def __init__(self, file_path: Path):
         self.file_path = file_path
@@ -96,11 +162,28 @@ class ArchiveContextManager:
         return self.file_path
 
     def __exit__(self, exc_type, exc_value, traceback):
+        delete_file(self.file_path)
         if exc_type is not None:
             info = (exc_type, exc_value, traceback)
             logger.error('Exception occurred: ', exc_info=info)
 
-        delete_file(self.file_path)
+
+class DockerContextManager:
+    def __init__(self, pause_containers: bool):
+        self.pause_containers = pause_containers
+
+    def __enter__(self) -> None:
+        if self.pause_containers:
+            pause_docker_containers()
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if self.pause_containers:
+            unpause_docker_containers()
+
+        if exc_type is not None:
+            info = (exc_type, exc_value, traceback)
+            logger.error('Exception occurred: ', exc_info=info)
+            raise exc_value
 
 
 def main():
@@ -127,19 +210,8 @@ def main():
 
         with ArchiveContextManager(archive_path) as a:
             logger.info('Creating archive %s.tar.gz', directory.name)
-            try:
-                command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), str(directory)]
-                logger.info('Command ran: %s', ' '.join(command))
-                process = subprocess.run(
-                    command,
-                    check=True,
-                    text=True,
-                    capture_output=True
-                )
-            except subprocess.CalledProcessError as e:
-                logger.warning('Error creating archive for %s: %s', a, e)
-            finally:
-                log_subprocess_output(process.stdout, process.stderr)
+            command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), str(directory)]
+            run_subp(command)
 
             if not check_archive(a):
                 logger.error('Archive %s not present, skipping', a)
@@ -147,21 +219,11 @@ def main():
 
             for remote in remotes:
                 logger.info('Uploading %s to %s', a, remote)
-                try:
-                    command = ['rclone', 'copy', str(a), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
-                    command = [c for c in command if c]
-                    logger.info('Command ran: %s', ' '.join(command))
-                    process = subprocess.run(
-                        command,
-                        check=True,
-                        text=True,
-                        capture_output=True
-                    )
-                except subprocess.CalledProcessError as e:
-                    logger.error('Error uploading %s to rclone: %s', a, e)
-                finally:
-                    log_subprocess_output(process.stdout, process.stderr)
+                command = ['rclone', 'copy', str(a), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
+                command = [c for c in command if c]
+                run_subp(command)
 
 
 if __name__ == '__main__':
-    main()
+    with DockerContextManager(pause_containers=PAUSE_CONTAINERS):
+        main()
