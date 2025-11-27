@@ -11,7 +11,7 @@ try:
 except OSError:
     pass
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger('rclone-backup')
 
 TEMP_DIR = Path('temp/')
 CONF_DIR = Path('conf/')
@@ -23,7 +23,7 @@ DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / 'backup.log'
 
 DRY_RUN = os.getenv('DRY_RUN') or True
-
+RCLONE_TRANSFERS = 16
 
 def read_lines_from_list(file: Path) -> list[str]:
     with open(file, 'r', encoding='utf-8') as f:
@@ -58,6 +58,7 @@ def main():
 
         logger.log('Creating archive %s.tar.gz', directory.name)
         try:
+            logger.log('Command ran: tar -czf %s -C %s %s', archive_path, directory, exclude_str)
             subprocess.run(
                 ["tar", "-czf", str(archive_path), "-C", str(directory), exclude_str],
                 check=True
@@ -69,8 +70,9 @@ def main():
         for remote in remotes:
             logger.log('Uploading %s to %s', archive_path, remote)
             try:
+                logger.log('Command ran: rclone sync --transfers %s %s %s %s', RCLONE_TRANSFERS, archive_path, remote, dry_run_str)
                 subprocess.run(
-                    ["rclone", "sync", "--transfers", "32", str(archive_path), remote, dry_run_str],
+                    ["rclone", "sync", "--transfers", RCLONE_TRANSFERS, str(archive_path), remote, dry_run_str],
                     check=True
                 )
             except subprocess.CalledProcessError as e:
