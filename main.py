@@ -56,8 +56,8 @@ def read_lines_from_list(file: Path) -> list[str]:
     with open(file, 'r', encoding='utf-8') as f:
         raw_lines: list[str] = f.readlines()
 
-    stripped_lines: list[str] = [l.strip() for l in raw_lines if l]
-    lines: list[str] = [l for l in stripped_lines if not l.startswith('#')]
+    stripped_lines: list[str] = [l.strip() for l in raw_lines]
+    lines: list[str] = [l for l in stripped_lines if l and not l.startswith('#')]
 
     return lines
 
