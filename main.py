@@ -102,7 +102,7 @@ def main():
                 continue
 
         try:
-            #archive_path.unlink()
+            archive_path.unlink()
             logger.info('Deleted local archive: %s', archive_path)
         except OSError as e:
             logger.error('Failed to delete %s: %s', archive_path, e)
