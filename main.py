@@ -3,6 +3,7 @@ import sys
 import logging
 import subprocess
 
+from datetime import datetime
 from pathlib import Path
 
 
@@ -11,6 +12,7 @@ try:
 except OSError:
     pass
 
+current_date_str = datetime.now().strftime('%Y-%m-%d') 
 
 TEMP_DIR = Path('temp/')
 CONF_DIR = Path('conf/')
@@ -19,7 +21,7 @@ LOG_DIR = Path('logs/')
 REMOTES_PATH = CONF_DIR / 'remotes.list'
 EXCLUDES_PATH = CONF_DIR / 'excludes.list'
 DIRECTORIES_PATH = CONF_DIR / 'directories.list'
-LOG_PATH = LOG_DIR / 'backup.log'
+LOG_PATH = LOG_DIR / f'backup-{current_date_str}.log'
 
 DRY_RUN = os.getenv('DRY_RUN') or 'true'
 DRY_RUN = DRY_RUN.lower().strip()
