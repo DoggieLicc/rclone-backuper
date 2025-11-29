@@ -12,7 +12,7 @@ try:
 except OSError:
     pass
 
-current_date_str = datetime.now().strftime('%Y-%m-%d') 
+current_date_str = datetime.now().strftime('%Y-%m-%d')
 
 TEMP_DIR = Path('temp/')
 CONF_DIR = Path('conf/')
@@ -36,6 +36,7 @@ logger = logging.getLogger('rclone-backup')
 logger.setLevel(logging.DEBUG)
 formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
 
+os.makedirs(LOG_PATH, exist_ok=True)
 file_handler = logging.FileHandler(LOG_PATH)
 file_handler.setLevel(logging.INFO)
 file_handler.setFormatter(formatter)
@@ -189,7 +190,7 @@ class DockerContextManager:
 
 
 def main():
-    for dir_name in [TEMP_DIR, LOG_DIR, CONF_DIR]:
+    for dir_name in [TEMP_DIR, CONF_DIR]:
         os.makedirs(dir_name, exist_ok=True)
 
     remotes = read_lines_from_list(REMOTES_PATH)
