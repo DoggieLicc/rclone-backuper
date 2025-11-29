@@ -220,8 +220,15 @@ def main():
                 continue
 
             for remote in remotes:
+                remote_file = remote + '/' + a.name
                 logger.info('Uploading %s to %s', a, remote)
-                command = ['rclone', 'copy', str(a), remote, dry_run_str, '--transfers', str(RCLONE_TRANSFERS)]
+                command = [
+                    'rclone',
+                    'copyto', str(a), remote_file, dry_run_str,
+                    '--transfers', str(RCLONE_TRANSFERS),
+                    '-vv',
+                    '--no-update-modtime'
+                    ]
                 command = [c for c in command if c]
                 run_subp(command)
 
