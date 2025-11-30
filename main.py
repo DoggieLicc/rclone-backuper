@@ -36,7 +36,7 @@ logger = logging.getLogger('rclone-backup')
 logger.setLevel(logging.DEBUG)
 formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
 
-os.makedirs(LOG_PATH, exist_ok=True)
+os.makedirs(LOG_DIR, exist_ok=True)
 file_handler = logging.FileHandler(LOG_PATH)
 file_handler.setLevel(logging.INFO)
 file_handler.setFormatter(formatter)
@@ -93,12 +93,26 @@ def check_directory(directory_path: Path) -> bool:
     return os.path.exists(directory_path) and os.path.isdir(directory_path)
 
 
+def log_stream_line(line: str, default_level: int = logging.INFO) -> None:
+    log_level = default_level
+    if 'DEBUG' in line:
+        log_level = logging.DEBUG
+    if 'INFO' in line:
+        log_level = logging.INFO
+    if 'NOTICE' in line or 'WARN' in line:
+        log_level = logging.WARNING
+    if 'ERROR' in line:
+        log_level = logging.ERROR
+
+    logger.log(log_level, line)
+
+
 def log_subprocess_output(stdout: str, stderr: str) -> None:
     for line in stdout.splitlines():
-        logger.debug('Subprocess: %s', line)
+        log_stream_line(line)
 
     for line in stderr.splitlines():
-        logger.warning('Subprocess: %s', line)
+        log_stream_line(line, logging.WARNING)
 
 
 def run_subp(command: list[str]) -> subprocess.CompletedProcess | None:
@@ -228,7 +242,8 @@ def main():
                     'copyto', str(a), remote_file, dry_run_str,
                     '--transfers', str(RCLONE_TRANSFERS),
                     '-vv',
-                    '--no-update-modtime'
+                    '--no-update-modtime',
+                    '--log-format', 'UTC'
                     ]
                 command = [c for c in command if c]
                 run_subp(command)
