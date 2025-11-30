@@ -14,23 +14,27 @@ except OSError:
 
 current_date_str = datetime.now().strftime('%Y-%m-%d')
 
-TEMP_DIR = Path('temp/')
-CONF_DIR = Path('conf/')
-LOG_DIR = Path('logs/')
+DRY_RUN = os.getenv('DRY_RUN') or 'true'
+STREAM_LOG_LEVEL = os.getenv('STREAM_LOG_LEVEL') or 'INFO'
+FILE_LOG_LEVEL = os.getenv('FILE_LOG_LEVEL') or 'DEBUG'
+PAUSE_CONTAINERS = os.getenv('PAUSE_CONTAINERS') or 'false'
+RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
+TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
+CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
+LOG_DIR = Path(os.getenv('BACKUP_LOG_DIR') or 'logs/')
 
 REMOTES_PATH = CONF_DIR / 'remotes.list'
 EXCLUDES_PATH = CONF_DIR / 'excludes.list'
 DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / f'backup-{current_date_str}.log'
 
-DRY_RUN = os.getenv('DRY_RUN') or 'true'
 DRY_RUN = DRY_RUN.lower().strip()
 
-STREAM_LOG_LEVEL = os.getenv('STREAM_LOG_LEVEL') or 'INFO'
 STREAM_LOG_LEVEL = STREAM_LOG_LEVEL.upper().strip()
 STREAM_LOG_LEVEL = logging.getLevelName(STREAM_LOG_LEVEL)
 
-PAUSE_CONTAINERS = os.getenv('PAUSE_CONTAINERS') or 'false'
+FILE_LOG_LEVEL = FILE_LOG_LEVEL.upper().strip()
+FILE_LOG_LEVEL = logging.getLevelName(FILE_LOG_LEVEL)
 
 logger = logging.getLogger('rclone-backup')
 logger.setLevel(logging.DEBUG)
@@ -62,7 +66,6 @@ elif PAUSE_CONTAINERS == 'false':
 else:
     PAUSE_CONTAINERS = False
 
-RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 
 def read_lines_from_list(file: Path) -> list[str]:
     with open(file, 'r', encoding='utf-8') as f:
