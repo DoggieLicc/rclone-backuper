@@ -110,15 +110,24 @@ def log_stream_line(line: str, default_level: int = logging.INFO) -> None:
     logger.log(log_level, line)
 
 
-def log_subprocess_output(stdout: str, stderr: str) -> None:
+def log_subprocess_output(
+        stdout: str,
+        stderr: str,
+        stdout_level: int = logging.INFO,
+        stderr_level: int = logging.WARNING
+    ) -> None:
     for line in stdout.splitlines():
-        log_stream_line(line)
+        log_stream_line(line, stdout_level)
 
     for line in stderr.splitlines():
-        log_stream_line(line, logging.WARNING)
+        log_stream_line(line, stderr_level)
 
 
-def run_subp(command: list[str]) -> subprocess.CompletedProcess | None:
+def run_subp(
+        command: list[str],
+        stdout_level: int = logging.INFO,
+        stderr_level: int = logging.WARNING
+    ) -> subprocess.CompletedProcess | None:
     try:
         logger.info('Command ran: %s', ' '.join(command))
         process = subprocess.run(
@@ -128,11 +137,11 @@ def run_subp(command: list[str]) -> subprocess.CompletedProcess | None:
             capture_output=True
         )
     except subprocess.CalledProcessError as e:
-        log_subprocess_output(e.stdout, e.stderr)
-        logger.warning('Error running command %s: %s', ' '.join(command), e)
+        log_subprocess_output(e.stdout, e.stderr, stdout_level, logging.ERROR)
+        logger.error('Error running command %s: %s', ' '.join(command), e)
         return None
 
-    log_subprocess_output(process.stdout, process.stderr)
+    log_subprocess_output(process.stdout, process.stderr, stdout_level, stderr_level)
     return process
 
 
@@ -231,7 +240,7 @@ def main():
         with ArchiveContextManager(archive_path) as a:
             logger.info('Creating archive %s.tar.gz', directory.name)
             command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), str(directory)]
-            run_subp(command)
+            run_subp(command, stdout_level=logging.DEBUG)
 
             if not check_archive(a):
                 logger.error('Archive %s not present, skipping', a)
