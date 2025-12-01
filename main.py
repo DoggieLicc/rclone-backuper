@@ -14,10 +14,10 @@ except OSError:
 
 current_date_str = datetime.now().strftime('%Y-%m-%d')
 
-DRY_RUN = os.getenv('DRY_RUN') or 'true'
-STREAM_LOG_LEVEL = os.getenv('STREAM_LOG_LEVEL') or 'INFO'
-FILE_LOG_LEVEL = os.getenv('FILE_LOG_LEVEL') or 'DEBUG'
-PAUSE_CONTAINERS = os.getenv('PAUSE_CONTAINERS') or 'false'
+DRY_RUN = (os.getenv('DRY_RUN') or 'true').upper().strip()
+STREAM_LOG_LEVEL = (os.getenv('STREAM_LOG_LEVEL') or 'INFO').upper().strip()
+FILE_LOG_LEVEL = (os.getenv('FILE_LOG_LEVEL') or 'DEBUG').upper().strip()
+STOP_CONTAINERS = (os.getenv('STOP_CONTAINERS') or 'false').upper().strip()
 RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
 CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
@@ -28,12 +28,8 @@ EXCLUDES_PATH = CONF_DIR / 'excludes.list'
 DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / f'backup-{current_date_str}.log'
 
-DRY_RUN = DRY_RUN.lower().strip()
-
-STREAM_LOG_LEVEL = STREAM_LOG_LEVEL.upper().strip()
 STREAM_LOG_LEVEL = logging.getLevelName(STREAM_LOG_LEVEL)
 
-FILE_LOG_LEVEL = FILE_LOG_LEVEL.upper().strip()
 FILE_LOG_LEVEL = logging.getLevelName(FILE_LOG_LEVEL)
 
 logger = logging.getLogger('rclone-backup')
@@ -52,19 +48,19 @@ console_handler.setFormatter(formatter)
 logger.addHandler(file_handler)
 logger.addHandler(console_handler)
 
-if DRY_RUN == 'true':
+if DRY_RUN == 'TRUE':
     DRY_RUN = True
-elif DRY_RUN == 'false':
+elif DRY_RUN == 'FALSE':
     DRY_RUN = False
 else:
     DRY_RUN = True
 
-if PAUSE_CONTAINERS == 'true':
-    PAUSE_CONTAINERS = True
-elif PAUSE_CONTAINERS == 'false':
-    PAUSE_CONTAINERS = False
+if STOP_CONTAINERS == 'TRUE':
+    STOP_CONTAINERS = True
+elif STOP_CONTAINERS == 'FALSE':
+    STOP_CONTAINERS = False
 else:
-    PAUSE_CONTAINERS = False
+    STOP_CONTAINERS = False
 
 
 def read_lines_from_list(file: Path) -> list[str]:
@@ -145,44 +141,6 @@ def run_subp(
     return process
 
 
-def list_docker_containers(paused_only: bool = False) -> list[str]:
-    command = ['docker', 'ps', '-q', '--filter']
-    if paused_only:
-        command.append('status=paused')
-    else:
-        command.append('status=running')
-
-    process = run_subp(command)
-    return process.stdout.splitlines()
-
-
-def pause_docker_containers():
-    containers = list_docker_containers()
-    if not containers:
-        logger.info('No containers to pause')
-        return
-
-    command = ['docker', 'pause']
-    for container in containers:
-        command.append(container)
-
-    logger.info('Pausing %d Docker containers...', len(containers))
-    run_subp(command)
-
-
-def unpause_docker_containers():
-    containers = list_docker_containers(paused_only=True)
-    if not containers:
-        logger.info('No containers to unpause')
-        return
-    command = ['docker', 'unpause']
-    for container in containers:
-        command.append(container)
-
-    logger.info('Unpausing %d Docker containers...', len(containers))
-    run_subp(command)
-
-
 class ArchiveContextManager:
     def __init__(self, file_path: Path):
         self.file_path = file_path
@@ -198,21 +156,52 @@ class ArchiveContextManager:
 
 
 class DockerContextManager:
-    def __init__(self, pause_containers: bool):
-        self.pause_containers = pause_containers
+    def __init__(self, stop_containers: bool):
+        self.stop_containers = stop_containers
+        self.stopped_containers = []
 
     def __enter__(self) -> None:
-        if self.pause_containers:
-            pause_docker_containers()
+        if self.stop_containers:
+            self.stop_docker_containers()
 
     def __exit__(self, exc_type, exc_value, traceback):
-        if self.pause_containers:
-            unpause_docker_containers()
+        if self.stop_containers:
+            self.restart_docker_containers()
 
         if exc_type is not None:
             info = (exc_type, exc_value, traceback)
             logger.error('Exception occurred: ', exc_info=info)
             raise exc_value
+
+    def list_docker_containers(self) -> list[str]:
+        command = ['docker', 'ps', '-q', '--filter', 'status=running']
+        process = run_subp(command)
+        return process.stdout.splitlines()
+
+    def stop_docker_containers(self):
+        containers = self.list_docker_containers()
+        if not containers:
+            logger.info('No containers to stop')
+            return
+
+        command = ['docker', 'stop']
+        for container in containers:
+            command.append(container)
+
+        logger.info('Stopping %d Docker containers...', len(self.stopped_containers))
+        run_subp(command)
+        self.stopped_containers = containers
+
+    def restart_docker_containers(self):
+        if not self.stopped_containers:
+            logger.info('No containers to restart')
+            return
+        command = ['docker', 'restart']
+        for container in self.stopped_containers:
+            command.append(container)
+
+        logger.info('Restarting %d Docker containers...', len(self.stopped_containers))
+        run_subp(command)
 
 
 def main():
@@ -262,5 +251,5 @@ def main():
 
 
 if __name__ == '__main__':
-    with DockerContextManager(pause_containers=PAUSE_CONTAINERS):
+    with DockerContextManager(stop_containers=STOP_CONTAINERS):
         main()
