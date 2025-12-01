@@ -29,7 +29,6 @@ DIRECTORIES_PATH = CONF_DIR / 'directories.list'
 LOG_PATH = LOG_DIR / f'backup-{current_date_str}.log'
 
 STREAM_LOG_LEVEL = logging.getLevelName(STREAM_LOG_LEVEL)
-
 FILE_LOG_LEVEL = logging.getLevelName(FILE_LOG_LEVEL)
 
 logger = logging.getLogger('rclone-backup')
@@ -38,7 +37,7 @@ formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
 
 os.makedirs(LOG_DIR, exist_ok=True)
 file_handler = logging.FileHandler(LOG_PATH)
-file_handler.setLevel(logging.INFO)
+file_handler.setLevel(FILE_LOG_LEVEL)
 file_handler.setFormatter(formatter)
 
 console_handler = logging.StreamHandler()
