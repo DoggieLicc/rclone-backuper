@@ -22,6 +22,7 @@ RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
 CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
 LOG_DIR = Path(os.getenv('BACKUP_LOG_DIR') or 'logs/')
+SUBPROCESS_TIMEOUT = int(os.getenv('SUBPROCESS_TIMEOUT') or 300)
 
 REMOTES_PATH = CONF_DIR / 'remotes.list'
 EXCLUDES_PATH = CONF_DIR / 'excludes.list'
@@ -106,16 +107,18 @@ def log_stream_line(line: str, default_level: int = logging.INFO) -> None:
 
 
 def log_subprocess_output(
-        stdout: str,
-        stderr: str,
+        stdout: str | None,
+        stderr: str | None,
         stdout_level: int = logging.INFO,
         stderr_level: int = logging.WARNING
     ) -> None:
-    for line in stdout.splitlines():
-        log_stream_line(line, stdout_level)
+    if stdout:
+        for line in stdout.splitlines():
+            log_stream_line(line, stdout_level)
 
-    for line in stderr.splitlines():
-        log_stream_line(line, stderr_level)
+    if stderr:
+        for line in stderr.splitlines():
+            log_stream_line(line, stderr_level)
 
 
 def run_subp(
@@ -129,11 +132,16 @@ def run_subp(
             command,
             check=True,
             text=True,
-            capture_output=True
+            capture_output=True,
+            timeout=SUBPROCESS_TIMEOUT
         )
     except subprocess.CalledProcessError as e:
-        log_subprocess_output(e.stdout, e.stderr, stdout_level, logging.ERROR)
-        logger.error('Error running command %s: %s', ' '.join(command), e)
+        log_subprocess_output(str(e.stdout), str(e.stderr), stdout_level, logging.ERROR)
+        logger.error('Error running command %s: %s', ' '.join(e.cmd), e)
+        return None
+    except subprocess.TimeoutExpired as e:
+        log_subprocess_output(str(e.stdout), str(e.stderr), stdout_level, logging.ERROR)
+        logger.error('Subprocess timed out after %d seconds: %s', e.timeout, ' '.join(e.cmd))
         return None
 
     log_subprocess_output(process.stdout, process.stderr, stdout_level, stderr_level)
