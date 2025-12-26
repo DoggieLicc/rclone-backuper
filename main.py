@@ -18,6 +18,7 @@ DRY_RUN = (os.getenv('DRY_RUN') or 'true').upper().strip()
 STREAM_LOG_LEVEL = (os.getenv('STREAM_LOG_LEVEL') or 'INFO').upper().strip()
 FILE_LOG_LEVEL = (os.getenv('FILE_LOG_LEVEL') or 'DEBUG').upper().strip()
 STOP_CONTAINERS = (os.getenv('STOP_CONTAINERS') or 'false').upper().strip()
+STOP_CONTAINERS_LABEL = (os.getenv('STOP_CONTAINERS_LABEL') or '').strip()
 RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
 CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
@@ -182,6 +183,8 @@ class DockerContextManager:
 
     def list_docker_containers(self) -> list[str]:
         command = ['docker', 'ps', '-q', '--filter', 'status=running']
+        if STOP_CONTAINERS_LABEL:
+            command += ['--filter', f'label={STOP_CONTAINERS_LABEL}']
         process = run_subp(command)
         return process.stdout.splitlines()
 
@@ -195,20 +198,26 @@ class DockerContextManager:
         for container in containers:
             command.append(container)
 
-        logger.info('Stopping %d Docker containers...', len(self.stopped_containers))
-        run_subp(command)
+        logger.info('Stopping %d Docker containers...', len(containers))
         self.stopped_containers = containers
+        try:
+            run_subp(command)
+        except BaseException:
+            logger.critical('Was killed while stopping containers, gonna try to restart stopped containers...')
+            self.restart_docker_containers()
+            logger.critical('Crisis averted. Exiting...')
+            raise
 
     def restart_docker_containers(self):
         if not self.stopped_containers:
             logger.info('No containers to restart')
             return
-        command = ['docker', 'restart']
-        for container in self.stopped_containers:
-            command.append(container)
 
         logger.info('Restarting %d Docker containers...', len(self.stopped_containers))
-        run_subp(command)
+        for container in self.stopped_containers:
+            command = ['docker', 'restart', container]
+            logger.info(f'Restarting container: {container}')
+            run_subp(command)
 
 
 def main():
