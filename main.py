@@ -1,3 +1,10 @@
+'''
+    rclone-backuper.py - Multi-threaded script to compress multiple directories and copy to multiple remotes
+    Author: DoggieLicc
+    License: CC0 1.0 Universal Public Domain Dedication
+    License text can be found at https://creativecommons.org/publicdomain/zero/1.0/
+'''
+
 import os
 import sys
 import logging
