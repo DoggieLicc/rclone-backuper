@@ -1,6 +1,7 @@
 import os
 import sys
 import logging
+import threading
 import subprocess
 
 from datetime import datetime
@@ -14,7 +15,7 @@ except OSError:
 
 current_date_str = datetime.now().strftime('%Y-%m-%d')
 
-DRY_RUN = (os.getenv('DRY_RUN') or 'true').upper().strip()
+DRY_RUN = (os.getenv('DRY_RUN') or 'false').upper().strip()
 STREAM_LOG_LEVEL = (os.getenv('STREAM_LOG_LEVEL') or 'INFO').upper().strip()
 FILE_LOG_LEVEL = (os.getenv('FILE_LOG_LEVEL') or 'DEBUG').upper().strip()
 STOP_CONTAINERS = (os.getenv('STOP_CONTAINERS') or 'false').upper().strip()
@@ -23,7 +24,7 @@ RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
 CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
 LOG_DIR = Path(os.getenv('BACKUP_LOG_DIR') or 'logs/')
-SUBPROCESS_TIMEOUT = int(os.getenv('SUBPROCESS_TIMEOUT') or 300)
+SUBPROCESS_TIMEOUT = int(os.getenv('SUBPROCESS_TIMEOUT') or 3600)
 
 REMOTES_PATH = CONF_DIR / 'remotes.list'
 EXCLUDES_PATH = CONF_DIR / 'excludes.list'
@@ -134,7 +135,7 @@ def run_subp(
             check=True,
             text=True,
             capture_output=True,
-            timeout=SUBPROCESS_TIMEOUT
+            timeout=SUBPROCESS_TIMEOUT if SUBPROCESS_TIMEOUT >= 1 else None
         )
     except subprocess.CalledProcessError as e:
         log_subprocess_output(str(e.stdout), str(e.stderr), stdout_level, logging.ERROR)
@@ -147,6 +148,49 @@ def run_subp(
 
     log_subprocess_output(process.stdout, process.stderr, stdout_level, stderr_level)
     return process
+
+def upload_dir(directory: Path, remote: str):
+    remote_file = remote + '/' + directory.name
+    dry_run_str = '--dry-run' if DRY_RUN else ''
+    logger.info('Uploading %s to %s', directory, remote)
+    command = [
+        'rclone',
+        'copyto', str(directory), remote_file, dry_run_str,
+        '--transfers', str(RCLONE_TRANSFERS),
+        '--no-update-modtime',
+        '--log-format', 'UTC'
+        ]
+    command = [c for c in command if c]
+    run_subp(command)
+
+def backup_dir(directory: Path, remotes: list[str]):
+    directory_parent_name = directory.parent.name or 'ROOT'
+
+    if not check_directory(directory):
+        logger.error('Invalid directory path: %s', directory)
+        return
+
+    archive_path = TEMP_DIR / f'{directory_parent_name}-{directory.name}.tar.gz'
+
+    with ArchiveContextManager(archive_path) as a:
+        logger.info('Creating archive %s.tar.gz', directory.name)
+        command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), '--exclude', str(TEMP_DIR), str(directory)]
+        run_subp(command, stdout_level=logging.DEBUG)
+
+        if not check_archive(a):
+            logger.error('Archive %s not present, skipping', a)
+            return
+
+        secondary_threads = []
+        for remote in remotes:
+            t = threading.Thread(target=upload_dir, args=(a, remote))
+            secondary_threads.append(t)
+
+        for t in secondary_threads:
+            t.start()
+
+        for t in secondary_threads:
+            t.join()
 
 
 class ArchiveContextManager:
@@ -216,7 +260,7 @@ class DockerContextManager:
         logger.info('Restarting %d Docker containers...', len(self.stopped_containers))
         for container in self.stopped_containers:
             command = ['docker', 'restart', container]
-            logger.info(f'Restarting container: {container}')
+            logger.info('Restarting container: %d', container)
             run_subp(command)
 
 
@@ -228,43 +272,19 @@ def main():
     raw_directories = read_lines_from_list(DIRECTORIES_PATH)
     directories: list[Path] = [Path(d) for d in raw_directories]
 
-    dry_run_str = '--dry-run' if DRY_RUN else ''
-
     if DRY_RUN:
         logger.warning('DRY_RUN set to True')
 
+    primary_threads = []
     for directory in directories:
-        directory_parent_name = directory.parent.name or 'ROOT'
+        t = threading.Thread(target=backup_dir, args=(directory, remotes))
+        primary_threads.append(t)
 
-        if not check_directory(directory):
-            logger.error('Invalid directory path: %s', directory)
-            continue
+    for t in primary_threads:
+        t.start()
 
-        archive_path = TEMP_DIR / f'{directory_parent_name}-{directory.name}.tar.gz'
-
-        with ArchiveContextManager(archive_path) as a:
-            logger.info('Creating archive %s.tar.gz', directory.name)
-            command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), str(directory)]
-            run_subp(command, stdout_level=logging.DEBUG)
-
-            if not check_archive(a):
-                logger.error('Archive %s not present, skipping', a)
-                continue
-
-            for remote in remotes:
-                remote_file = remote + '/' + a.name
-                logger.info('Uploading %s to %s', a, remote)
-                command = [
-                    'rclone',
-                    'copyto', str(a), remote_file, dry_run_str,
-                    '--transfers', str(RCLONE_TRANSFERS),
-                    '-vv',
-                    '--no-update-modtime',
-                    '--log-format', 'UTC'
-                    ]
-                command = [c for c in command if c]
-                run_subp(command)
-
+    for t in primary_threads:
+        t.join()
 
 if __name__ == '__main__':
     with DockerContextManager(stop_containers=STOP_CONTAINERS):
