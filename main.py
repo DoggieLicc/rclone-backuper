@@ -181,7 +181,14 @@ def backup_dir(directory: Path, remotes: list[str]):
 
     with ArchiveContextManager(archive_path) as a:
         logger.info('Creating archive %s.tar.gz', directory.name)
-        command = ['tar', '-czvf', str(a), '-X', str(EXCLUDES_PATH), '--exclude', str(TEMP_DIR), str(directory)]
+        command = [
+            'tar',
+            '-czvf', str(a.resolve()),
+            '-X', str(EXCLUDES_PATH.resolve()),
+            '--exclude', str(TEMP_DIR.resolve()), 
+            '--exclude', str(LOG_DIR.resolve()),
+            '-P', str(directory.resolve())
+        ]
         run_subp(command, stdout_level=logging.DEBUG)
 
         if not check_archive(a):
@@ -267,7 +274,7 @@ class DockerContextManager:
         logger.info('Restarting %d Docker containers...', len(self.stopped_containers))
         for container in self.stopped_containers:
             command = ['docker', 'restart', container]
-            logger.info('Restarting container: %d', container)
+            logger.info('Restarting container: %s', container)
             run_subp(command)
 
 
