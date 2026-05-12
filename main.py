@@ -14,6 +14,8 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from typing import Optional, List, Union
+
 
 try:
     os.chdir(os.path.dirname(sys.argv[0]))
@@ -22,11 +24,12 @@ except OSError:
 
 current_date_str = datetime.now().strftime('%Y-%m-%d')
 
-DRY_RUN = (os.getenv('DRY_RUN') or 'false').upper().strip()
+DRY_RUN: Union[str, bool] = (os.getenv('DRY_RUN') or 'false').upper().strip()
 STREAM_LOG_LEVEL = (os.getenv('STREAM_LOG_LEVEL') or 'INFO').upper().strip()
 FILE_LOG_LEVEL = (os.getenv('FILE_LOG_LEVEL') or 'DEBUG').upper().strip()
-STOP_CONTAINERS = (os.getenv('STOP_CONTAINERS') or 'false').upper().strip()
-STOP_CONTAINERS_LABEL = (os.getenv('STOP_CONTAINERS_LABEL') or '').strip()
+STOP_CONTAINERS: Union[str, bool] = (os.getenv('STOP_CONTAINERS') or 'false').upper().strip()
+STOP_CONTAINERS_LABEL: str = (os.getenv('STOP_CONTAINERS_LABEL') or '').strip()
+DOCKER_EXECUTABLE = (os.getenv('DOCKER_EXECUTABLE') or 'docker').strip()
 RCLONE_TRANSFERS = int(os.getenv('RCLONE_TRANSFERS') or 16)
 TEMP_DIR = Path(os.getenv('BACKUP_TEMP_DIR') or 'temp/')
 CONF_DIR = Path(os.getenv('BACKUP_CONF_DIR') or 'conf/')
@@ -72,12 +75,12 @@ else:
     STOP_CONTAINERS = False
 
 
-def read_lines_from_list(file: Path) -> list[str]:
+def read_lines_from_list(file: Path) -> List[str]:
     with open(file, 'r', encoding='utf-8') as f:
-        raw_lines: list[str] = f.readlines()
+        raw_lines = f.readlines()
 
-    stripped_lines: list[str] = [l.strip() for l in raw_lines]
-    lines: list[str] = [l for l in stripped_lines if l and not l.startswith('#')]
+    stripped_lines = [l.strip() for l in raw_lines]
+    lines = [l for l in stripped_lines if l and not l.startswith('#')]
 
     return lines
 
@@ -116,8 +119,8 @@ def log_stream_line(line: str, default_level: int = logging.INFO) -> None:
 
 
 def log_subprocess_output(
-        stdout: str | None,
-        stderr: str | None,
+        stdout: Optional[str],
+        stderr: Optional[str],
         stdout_level: int = logging.INFO,
         stderr_level: int = logging.WARNING
     ) -> None:
@@ -131,17 +134,18 @@ def log_subprocess_output(
 
 
 def run_subp(
-        command: list[str],
+        command: List[str],
         stdout_level: int = logging.INFO,
         stderr_level: int = logging.WARNING
-    ) -> subprocess.CompletedProcess | None:
+    ) -> Optional[subprocess.CompletedProcess]:
     try:
         logger.info('Command ran: %s', ' '.join(command))
         process = subprocess.run(
             command,
             check=True,
-            text=True,
-            capture_output=True,
+            universal_newlines=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             timeout=SUBPROCESS_TIMEOUT if SUBPROCESS_TIMEOUT >= 1 else None
         )
     except subprocess.CalledProcessError as e:
@@ -168,9 +172,9 @@ def upload_dir(directory: Path, remote: str):
         '--log-format', 'UTC'
         ]
     command = [c for c in command if c]
-    run_subp(command)
+    run_subp(command, stderr_level=logging.INFO)
 
-def backup_dir(directory: Path, remotes: list[str]):
+def backup_dir(directory: Path, remotes: List[str]):
     directory_parent_name = directory.parent.name or 'ROOT'
 
     if not check_directory(directory):
@@ -181,15 +185,20 @@ def backup_dir(directory: Path, remotes: list[str]):
 
     with ArchiveContextManager(archive_path) as a:
         logger.info('Creating archive %s.tar.gz', directory.name)
+
         command = [
             'tar',
             '-czvf', str(a.resolve()),
-            '-X', str(EXCLUDES_PATH.resolve()),
             '--exclude', str(TEMP_DIR.resolve()), 
             '--exclude', str(LOG_DIR.resolve()),
             '-P', str(directory.resolve())
         ]
-        run_subp(command, stdout_level=logging.DEBUG)
+
+        if EXCLUDES_PATH.is_file():
+            command.insert(len(command)-2, '-X')
+            command.insert(len(command)-2, str(EXCLUDES_PATH.resolve()))
+
+        run_subp(command)
 
         if not check_archive(a):
             logger.error('Archive %s not present, skipping', a)
@@ -224,7 +233,7 @@ class ArchiveContextManager:
 class DockerContextManager:
     def __init__(self, stop_containers: bool):
         self.stop_containers = stop_containers
-        self.stopped_containers = []
+        self.stopped_containers: List[str] = []
 
     def __enter__(self) -> None:
         if self.stop_containers:
@@ -239,12 +248,14 @@ class DockerContextManager:
             logger.error('Exception occurred: ', exc_info=info)
             raise exc_value
 
-    def list_docker_containers(self) -> list[str]:
-        command = ['docker', 'ps', '-q', '--filter', 'status=running']
+    def list_docker_containers(self) -> List[str]:
+        command = [DOCKER_EXECUTABLE, 'ps', '-q', '--filter', 'status=running']
         if STOP_CONTAINERS_LABEL:
             command += ['--filter', f'label={STOP_CONTAINERS_LABEL}']
         process = run_subp(command)
-        return process.stdout.splitlines()
+        if process is not None:
+            return process.stdout.splitlines()
+        return []
 
     def stop_docker_containers(self):
         containers = self.list_docker_containers()
@@ -252,7 +263,7 @@ class DockerContextManager:
             logger.info('No containers to stop')
             return
 
-        command = ['docker', 'stop']
+        command = [DOCKER_EXECUTABLE, 'stop']
         for container in containers:
             command.append(container)
 
@@ -273,7 +284,7 @@ class DockerContextManager:
 
         logger.info('Restarting %d Docker containers...', len(self.stopped_containers))
         for container in self.stopped_containers:
-            command = ['docker', 'restart', container]
+            command = [DOCKER_EXECUTABLE, 'restart', container]
             logger.info('Restarting container: %s', container)
             run_subp(command)
 
@@ -284,7 +295,7 @@ def main():
 
     remotes = read_lines_from_list(REMOTES_PATH)
     raw_directories = read_lines_from_list(DIRECTORIES_PATH)
-    directories: list[Path] = [Path(d) for d in raw_directories]
+    directories: List[Path] = [Path(d) for d in raw_directories]
 
     if DRY_RUN:
         logger.warning('DRY_RUN set to True')
@@ -301,5 +312,16 @@ def main():
         t.join()
 
 if __name__ == '__main__':
+    if not DIRECTORIES_PATH.is_file():
+        logger.critical('%s not found', DIRECTORIES_PATH)
+        raise FileNotFoundError(f'File {DIRECTORIES_PATH} not found')
+
+    if not REMOTES_PATH.is_file():
+        logger.critical('%s not found', DIRECTORIES_PATH)
+        raise FileNotFoundError(f'File {REMOTES_PATH}')
+
+    if not EXCLUDES_PATH.is_file():
+        logger.warning('%s is missing, not excluding any files.', EXCLUDES_PATH)
+
     with DockerContextManager(stop_containers=STOP_CONTAINERS):
         main()
